@@ -1,10 +1,14 @@
+#include "../src/avl.hpp"
 #include "../src/hashtable.hpp"
 #include "../src/heap.hpp"
 #include "../src/resp.hpp"
 #include "../src/store.hpp"
+#include "../src/zset.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <chrono>
+#include <cmath>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -167,6 +171,72 @@ void test_min_heap_and_ttl() {
   assert(handle_command({"GET", "keep"}, store) == "$2\r\nok\r\n");
 }
 
+void verify_avl_invariants(const AVLNode* node, const AVLNode* expected_parent,
+                           std::vector<std::pair<double, std::string>>& out) {
+  if (!node) return;
+  assert(node->parent == expected_parent);
+
+  uint32_t lh = avl_height(node->left);
+  uint32_t rh = avl_height(node->right);
+  assert(lh <= rh + 1 && rh <= lh + 1);
+  assert(node->height == 1 + std::max(lh, rh));
+  assert(node->cnt == 1 + avl_cnt(node->left) + avl_cnt(node->right));
+
+  verify_avl_invariants(node->left, node, out);
+  const auto* z = static_cast<const ZNode*>(node);
+  out.emplace_back(z->score, z->name);
+  verify_avl_invariants(node->right, node, out);
+}
+
+void test_avl_and_zset() {
+  ZSet zset;
+  constexpr int kN = 600;
+  for (int i = 0; i < kN; ++i) {
+    double score = static_cast<double>((i * 37) % 100);
+    assert(zset.add("m_" + std::to_string(i), score) == true);
+  }
+  assert(zset.size() == kN);
+
+  // Verify AVL invariants and sorted order
+  std::vector<std::pair<double, std::string>> sorted;
+  verify_avl_invariants(zset.root(), nullptr, sorted);
+  assert(sorted.size() == kN);
+  assert(std::is_sorted(sorted.begin(), sorted.end()));
+
+  // Update scores & delete half of the elements, re-verifying invariants
+  for (int i = 0; i < kN; i += 2) {
+    assert(zset.add("m_" + std::to_string(i), static_cast<double>(i % 13)) == false);
+  }
+  for (int i = 1; i < kN; i += 3) {
+    assert(zset.rem("m_" + std::to_string(i)) == true);
+  }
+  assert(zset.rem("nonexistent") == false);
+
+  sorted.clear();
+  verify_avl_invariants(zset.root(), nullptr, sorted);
+  assert(sorted.size() == zset.size());
+  assert(std::is_sorted(sorted.begin(), sorted.end()));
+
+  // Store-level ZADD / ZRANGE / ZRANK / ZSCORE / ZQUERY / ZREM / WRONGTYPE
+  KeyValueStore store;
+  assert(handle_command({"ZADD", "board", "10", "alice", "20", "bob", "10", "aaron"}, store) == ":3\r\n");
+  assert(handle_command({"ZADD", "board", "5", "bob"}, store) == ":0\r\n");  // update existing
+  assert(handle_command({"ZCARD", "board"}, store) == ":3\r\n");
+  assert(handle_command({"ZRANK", "board", "bob"}, store) == ":0\r\n");
+  assert(handle_command({"ZRANK", "board", "aaron"}, store) == ":1\r\n");
+  assert(handle_command({"ZSCORE", "board", "alice"}, store) == "$2\r\n10\r\n");
+  assert(handle_command({"ZRANGE", "board", "0", "-1"}, store) ==
+         "*3\r\n$3\r\nbob\r\n$5\r\naaron\r\n$5\r\nalice\r\n");
+  assert(handle_command({"ZQUERY", "board", "10", "aaron", "1", "2"}, store) ==
+         "*2\r\n$5\r\nalice\r\n$2\r\n10\r\n");
+  assert(handle_command({"ZREM", "board", "aaron", "missing"}, store) == ":1\r\n");
+  assert(handle_command({"ZCARD", "board"}, store) == ":2\r\n");
+
+  // WRONGTYPE guard
+  assert(handle_command({"SET", "strkey", "v"}, store) == "+OK\r\n");
+  assert(handle_command({"ZADD", "strkey", "1", "m"}, store).rfind("-WRONGTYPE", 0) == 0);
+}
+
 void test_concurrent_kv_access() {
   KeyValueStore store;
   constexpr int kThreads = 8;
@@ -201,7 +271,8 @@ int main() {
   test_basic_commands();
   test_hashtable_progressive_rehashing();
   test_min_heap_and_ttl();
+  test_avl_and_zset();
   test_concurrent_kv_access();
-  std::cout << "All Phase 3 regression tests passed!\n";
+  std::cout << "All Phase 4 regression tests passed!\n";
   return 0;
 }

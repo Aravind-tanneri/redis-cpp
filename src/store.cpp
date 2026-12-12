@@ -4,13 +4,21 @@
 
 #include <charconv>
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <iomanip>
+#include <sstream>
 #include <utility>
 
 namespace {
 
+enum class EntryType { Str, ZSet };
+
 struct Entry : HNode {
   std::string key;
+  EntryType type = EntryType::Str;
   std::string val;
+  ZSet* zset = nullptr;
   size_t heap_idx = MinHeap::kInvalidIdx;
 };
 
@@ -26,6 +34,21 @@ bool parse_int64(const std::string& s, int64_t& out) {
   return ec == std::errc{} && ptr == s.data() + s.size();
 }
 
+bool parse_double(const std::string& s, double& out) {
+  if (s.empty()) return false;
+  char* end = nullptr;
+  out = std::strtod(s.c_str(), &end);
+  return end == s.c_str() + s.size() && !std::isnan(out);
+}
+
+std::string format_double(double val) {
+  std::ostringstream oss;
+  oss << std::setprecision(15) << val;
+  return oss.str();
+}
+
+const char* kWrongTypeErr = "WRONGTYPE Operation against a key holding the wrong kind of value";
+
 bool entry_eq(const HNode* lhs, const HNode* rhs) {
   const auto* a = static_cast<const Entry*>(lhs);
   const auto* b = static_cast<const Entry*>(rhs);
@@ -33,7 +56,9 @@ bool entry_eq(const HNode* lhs, const HNode* rhs) {
 }
 
 void entry_destroy(HNode* node) {
-  delete static_cast<Entry*>(node);
+  auto* entry = static_cast<Entry*>(node);
+  delete entry->zset;
+  delete entry;
 }
 
 }  // namespace
@@ -84,6 +109,11 @@ void KeyValueStore::set(const std::string& key, std::string value,
   HNode* existing = db_.lookup(&lookup_key, entry_eq);
   if (existing) {
     auto* entry = static_cast<Entry*>(existing);
+    if (entry->type == EntryType::ZSet) {
+      delete entry->zset;
+      entry->zset = nullptr;
+      entry->type = EntryType::Str;
+    }
     entry->val = std::move(value);
     if (ttl_ms.has_value()) {
       uint64_t deadline = now + static_cast<uint64_t>(*ttl_ms);
@@ -112,7 +142,9 @@ std::optional<std::string> KeyValueStore::get(const std::string& key) {
   std::lock_guard<std::mutex> lock(mu_);
   HNode* node = lookup_alive(key, now_ms());
   if (!node) return std::nullopt;
-  return static_cast<const Entry*>(node)->val;
+  auto* entry = static_cast<const Entry*>(node);
+  if (entry->type != EntryType::Str) return std::nullopt;
+  return entry->val;
 }
 
 long long KeyValueStore::del(const std::vector<std::string>& keys, size_t start_idx) {
@@ -189,6 +221,105 @@ size_t KeyValueStore::expire_due_keys(size_t max_work) {
 size_t KeyValueStore::size() {
   std::lock_guard<std::mutex> lock(mu_);
   return db_.size();
+}
+
+ZAddResult KeyValueStore::zadd(const std::string& key,
+                               const std::vector<std::pair<double, std::string>>& items) {
+  std::lock_guard<std::mutex> lock(mu_);
+  uint64_t now = now_ms();
+  HNode* node = lookup_alive(key, now);
+
+  Entry* entry = nullptr;
+  if (!node) {
+    entry = new Entry();
+    entry->key = key;
+    entry->type = EntryType::ZSet;
+    entry->zset = new ZSet();
+    entry->hcode = str_hash(key);
+    db_.insert(entry);
+  } else {
+    entry = static_cast<Entry*>(node);
+    if (entry->type != EntryType::ZSet) {
+      return {StoreStatus::WrongType, 0};
+    }
+  }
+
+  long long added = 0;
+  for (const auto& [score, member] : items) {
+    if (entry->zset->add(member, score)) ++added;
+  }
+  return {StoreStatus::Ok, added};
+}
+
+ZRemResult KeyValueStore::zrem(const std::string& key,
+                               const std::vector<std::string>& members,
+                               size_t start_idx) {
+  std::lock_guard<std::mutex> lock(mu_);
+  HNode* node = lookup_alive(key, now_ms());
+  if (!node) return {StoreStatus::NotFound, 0};
+
+  auto* entry = static_cast<Entry*>(node);
+  if (entry->type != EntryType::ZSet) return {StoreStatus::WrongType, 0};
+
+  long long removed = 0;
+  for (size_t i = start_idx; i < members.size(); ++i) {
+    if (entry->zset->rem(members[i])) ++removed;
+  }
+  if (entry->zset->size() == 0) {
+    remove_entry(entry);
+  }
+  return {StoreStatus::Ok, removed};
+}
+
+ZScoreResult KeyValueStore::zscore(const std::string& key, const std::string& member) {
+  std::lock_guard<std::mutex> lock(mu_);
+  HNode* node = lookup_alive(key, now_ms());
+  if (!node) return {StoreStatus::NotFound, std::nullopt};
+
+  auto* entry = static_cast<Entry*>(node);
+  if (entry->type != EntryType::ZSet) return {StoreStatus::WrongType, std::nullopt};
+  return {StoreStatus::Ok, entry->zset->score(member)};
+}
+
+ZCardResult KeyValueStore::zcard(const std::string& key) {
+  std::lock_guard<std::mutex> lock(mu_);
+  HNode* node = lookup_alive(key, now_ms());
+  if (!node) return {StoreStatus::NotFound, 0};
+
+  auto* entry = static_cast<Entry*>(node);
+  if (entry->type != EntryType::ZSet) return {StoreStatus::WrongType, 0};
+  return {StoreStatus::Ok, static_cast<long long>(entry->zset->size())};
+}
+
+ZRankResult KeyValueStore::zrank(const std::string& key, const std::string& member) {
+  std::lock_guard<std::mutex> lock(mu_);
+  HNode* node = lookup_alive(key, now_ms());
+  if (!node) return {StoreStatus::NotFound, std::nullopt};
+
+  auto* entry = static_cast<Entry*>(node);
+  if (entry->type != EntryType::ZSet) return {StoreStatus::WrongType, std::nullopt};
+  return {StoreStatus::Ok, entry->zset->rank(member)};
+}
+
+ZRangeResult KeyValueStore::zrange(const std::string& key, int64_t start, int64_t stop) {
+  std::lock_guard<std::mutex> lock(mu_);
+  HNode* node = lookup_alive(key, now_ms());
+  if (!node) return {StoreStatus::NotFound, {}};
+
+  auto* entry = static_cast<Entry*>(node);
+  if (entry->type != EntryType::ZSet) return {StoreStatus::WrongType, {}};
+  return {StoreStatus::Ok, entry->zset->range(start, stop)};
+}
+
+ZRangeResult KeyValueStore::zquery(const std::string& key, double score,
+                                   const std::string& name, int64_t offset, size_t limit) {
+  std::lock_guard<std::mutex> lock(mu_);
+  HNode* node = lookup_alive(key, now_ms());
+  if (!node) return {StoreStatus::NotFound, {}};
+
+  auto* entry = static_cast<Entry*>(node);
+  if (entry->type != EntryType::ZSet) return {StoreStatus::WrongType, {}};
+  return {StoreStatus::Ok, entry->zset->query(score, name, offset, limit)};
 }
 
 std::string handle_command(const std::vector<std::string>& args, KeyValueStore& store) {
@@ -269,6 +400,101 @@ std::string handle_command(const std::vector<std::string>& args, KeyValueStore& 
       return encode_error("ERR wrong number of arguments for 'persist' command");
     }
     return encode_integer(store.persist(args[1]) ? 1 : 0);
+  }
+  if (cmd == "ZADD") {
+    if (args.size() < 4 || (args.size() - 2) % 2 != 0) {
+      return encode_error("ERR wrong number of arguments for 'zadd' command");
+    }
+    std::vector<std::pair<double, std::string>> items;
+    for (size_t i = 2; i < args.size(); i += 2) {
+      double score = 0.0;
+      if (!parse_double(args[i], score)) {
+        return encode_error("ERR value is not a valid float");
+      }
+      items.emplace_back(score, args[i + 1]);
+    }
+    auto res = store.zadd(args[1], items);
+    if (res.status == StoreStatus::WrongType) return encode_error(kWrongTypeErr);
+    return encode_integer(res.added);
+  }
+  if (cmd == "ZREM") {
+    if (args.size() < 3) {
+      return encode_error("ERR wrong number of arguments for 'zrem' command");
+    }
+    auto res = store.zrem(args[1], args, 2);
+    if (res.status == StoreStatus::WrongType) return encode_error(kWrongTypeErr);
+    return encode_integer(res.removed);
+  }
+  if (cmd == "ZSCORE") {
+    if (args.size() != 3) {
+      return encode_error("ERR wrong number of arguments for 'zscore' command");
+    }
+    auto res = store.zscore(args[1], args[2]);
+    if (res.status == StoreStatus::WrongType) return encode_error(kWrongTypeErr);
+    return res.score ? encode_bulk_string(format_double(*res.score))
+                     : encode_null_bulk_string();
+  }
+  if (cmd == "ZCARD") {
+    if (args.size() != 2) {
+      return encode_error("ERR wrong number of arguments for 'zcard' command");
+    }
+    auto res = store.zcard(args[1]);
+    if (res.status == StoreStatus::WrongType) return encode_error(kWrongTypeErr);
+    return encode_integer(res.count);
+  }
+  if (cmd == "ZRANK") {
+    if (args.size() != 3) {
+      return encode_error("ERR wrong number of arguments for 'zrank' command");
+    }
+    auto res = store.zrank(args[1], args[2]);
+    if (res.status == StoreStatus::WrongType) return encode_error(kWrongTypeErr);
+    return res.rank ? encode_integer(static_cast<long long>(*res.rank))
+                    : encode_null_bulk_string();
+  }
+  if (cmd == "ZRANGE") {
+    if (args.size() != 4 && args.size() != 5) {
+      return encode_error("ERR wrong number of arguments for 'zrange' command");
+    }
+    int64_t start = 0;
+    int64_t stop = 0;
+    if (!parse_int64(args[2], start) || !parse_int64(args[3], stop)) {
+      return encode_error("ERR value is not an integer or out of range");
+    }
+    bool with_scores = false;
+    if (args.size() == 5) {
+      if (to_upper(args[4]) != "WITHSCORES") {
+        return encode_error("ERR syntax error");
+      }
+      with_scores = true;
+    }
+    auto res = store.zrange(args[1], start, stop);
+    if (res.status == StoreStatus::WrongType) return encode_error(kWrongTypeErr);
+    std::vector<std::string> flat;
+    for (const auto& [member, score] : res.items) {
+      flat.push_back(member);
+      if (with_scores) flat.push_back(format_double(score));
+    }
+    return encode_array(flat);
+  }
+  if (cmd == "ZQUERY") {
+    if (args.size() != 6) {
+      return encode_error("ERR wrong number of arguments for 'zquery' command");
+    }
+    double score = 0.0;
+    int64_t offset = 0;
+    int64_t limit = 0;
+    if (!parse_double(args[2], score) || !parse_int64(args[4], offset) ||
+        !parse_int64(args[5], limit) || limit < 0) {
+      return encode_error("ERR invalid zquery arguments");
+    }
+    auto res = store.zquery(args[1], score, args[3], offset, static_cast<size_t>(limit));
+    if (res.status == StoreStatus::WrongType) return encode_error(kWrongTypeErr);
+    std::vector<std::string> flat;
+    for (const auto& [member, sc] : res.items) {
+      flat.push_back(member);
+      flat.push_back(format_double(sc));
+    }
+    return encode_array(flat);
   }
   return encode_error("ERR unknown command");
 }
