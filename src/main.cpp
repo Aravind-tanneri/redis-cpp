@@ -55,8 +55,8 @@ int main(int argc, char **argv) {
     int bytes_received=recv(client_fd,buffer,sizeof(buffer),0);
     if(bytes_received<=0)break;
 
-    const char*reponse="+PONG\r\n";
-    send(client_fd,response,strlen(reponse),0);
+    const char*response="+PONG\r\n";
+    send(client_fd,response,strlen(response),0);
   }
 
   close(client_fd);
