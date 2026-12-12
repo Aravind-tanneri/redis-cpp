@@ -7,6 +7,7 @@
 #include <sys/socket.h>
 #include <arpa/inet.h>
 #include <netdb.h>
+#include <thread>
 
 int main(int argc, char **argv) {
   // Flush after every std::cout / std::cerr
@@ -43,23 +44,34 @@ int main(int argc, char **argv) {
     return 1;
   }
   
-  struct sockaddr_in client_addr;
-  int client_addr_len = sizeof(client_addr);
-  std::cout << "Waiting for a client to connect...\n";
+  std::cout << "Waiting for clients to connect...\n";
 
-  int client_fd=accept(server_fd, (struct sockaddr *) &client_addr, (socklen_t *) &client_addr_len);
-  std::cout << "Client connected\n";
-  
-  char buffer[1024];
-  while(true){
-    int bytes_received=recv(client_fd,buffer,sizeof(buffer),0);
-    if(bytes_received<=0)break;
+  while (true) {
+    struct sockaddr_in client_addr;
+    socklen_t client_addr_len = sizeof(client_addr);
 
-    const char*response="+PONG\r\n";
-    send(client_fd,response,strlen(response),0);
+    int client_fd = accept(server_fd, (struct sockaddr *) &client_addr, &client_addr_len);
+    if (client_fd < 0) {
+      std::cerr << "accept failed\n";
+      continue;
+    }
+    std::cout << "Client connected\n";
+
+    std::thread client_thread([client_fd]() {
+      char buffer[1024];
+      while (true) {
+        int bytes_received = recv(client_fd, buffer, sizeof(buffer), 0);
+        if (bytes_received <= 0) break;
+
+        const char* response = "+PONG\r\n";
+        send(client_fd, response, strlen(response), 0);
+      }
+
+      close(client_fd);
+    });
+    client_thread.detach();
   }
 
-  close(client_fd);
   close(server_fd);
 
   return 0;
