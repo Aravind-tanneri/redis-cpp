@@ -20,7 +20,7 @@ int main(int argc, char **argv) {
   }
   
   // Since the tester restarts your program quite often, setting SO_REUSEADDR
-  // ensures that we don't run into 'Address already in use' errors
+  // ensures that we don't run into 'Address already in use' errors.
   int reuse = 1;
   if (setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) < 0) {
     std::cerr << "setsockopt failed\n";
@@ -47,16 +47,17 @@ int main(int argc, char **argv) {
   int client_addr_len = sizeof(client_addr);
   std::cout << "Waiting for a client to connect...\n";
 
-  // You can use print statements as follows for debugging, they'll be visible when running tests.
-  std::cout << "Logs from your program will appear here!\n";
-
-  // Uncomment the code below to pass the first stage
-  // 
   int client_fd=accept(server_fd, (struct sockaddr *) &client_addr, (socklen_t *) &client_addr_len);
   std::cout << "Client connected\n";
   
-  const char *response = "+PONG\r\n";
-  send(client_fd, response, strlen(response), 0);
+  char buffer[1024];
+  while(true){
+    int bytes_received=recv(client_fd,buffer,sizeof(buffer),0);
+    if(bytes_received<=0)break;
+
+    const char*reponse="+PONG\r\n";
+    send(client_fd,response,strlen(reponse),0);
+  }
 
   close(client_fd);
   close(server_fd);
