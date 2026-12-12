@@ -1,8 +1,10 @@
 #include "../src/hashtable.hpp"
+#include "../src/heap.hpp"
 #include "../src/resp.hpp"
 #include "../src/store.hpp"
 
 #include <cassert>
+#include <chrono>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -120,6 +122,51 @@ void test_hashtable_progressive_rehashing() {
   assert(map.size() == 0);
 }
 
+void test_min_heap_and_ttl() {
+  MinHeap heap;
+  size_t refs[5] = {MinHeap::kInvalidIdx, MinHeap::kInvalidIdx,
+                    MinHeap::kInvalidIdx, MinHeap::kInvalidIdx,
+                    MinHeap::kInvalidIdx};
+  heap.push(50, &refs[0], nullptr);
+  heap.push(20, &refs[1], nullptr);
+  heap.push(40, &refs[2], nullptr);
+  heap.push(10, &refs[3], nullptr);
+  heap.push(30, &refs[4], nullptr);
+
+  assert(heap.top().val == 10);
+  heap.update(refs[0], 5);  // 50 -> 5
+  assert(heap.top().val == 5);
+  heap.erase(refs[3]);  // remove 10
+  assert(refs[3] == MinHeap::kInvalidIdx);
+  assert(heap.size() == 4);
+  assert(heap.top().val == 5);
+
+  KeyValueStore store;
+  assert(handle_command({"TTL", "missing"}, store) == ":-2\r\n");
+  assert(handle_command({"SET", "persist_k", "v"}, store) == "+OK\r\n");
+  assert(handle_command({"TTL", "persist_k"}, store) == ":-1\r\n");
+
+  // SET with PX expiration
+  assert(handle_command({"SET", "temp", "val", "px", "60"}, store) == "+OK\r\n");
+  assert(handle_command({"GET", "temp"}, store) == "$3\r\nval\r\n");
+  assert(store.pttl("temp") > 0);
+
+  // Overwriting without PX clears TTL
+  assert(handle_command({"SET", "temp", "val2"}, store) == "+OK\r\n");
+  assert(handle_command({"PTTL", "temp"}, store) == ":-1\r\n");
+
+  // PEXPIRE + active & lazy expiry
+  assert(handle_command({"PEXPIRE", "temp", "40"}, store) == ":1\r\n");
+  assert(handle_command({"SET", "keep", "ok", "EX", "10"}, store) == "+OK\r\n");
+  assert(handle_command({"PERSIST", "keep"}, store) == ":1\r\n");
+  assert(handle_command({"TTL", "keep"}, store) == ":-1\r\n");
+
+  std::this_thread::sleep_for(std::chrono::milliseconds(70));
+  assert(handle_command({"GET", "temp"}, store) == "$-1\r\n");
+  assert(handle_command({"TTL", "temp"}, store) == ":-2\r\n");
+  assert(handle_command({"GET", "keep"}, store) == "$2\r\nok\r\n");
+}
+
 void test_concurrent_kv_access() {
   KeyValueStore store;
   constexpr int kThreads = 8;
@@ -153,7 +200,8 @@ int main() {
   test_resp_parsing_and_pipelining();
   test_basic_commands();
   test_hashtable_progressive_rehashing();
+  test_min_heap_and_ttl();
   test_concurrent_kv_access();
-  std::cout << "All Phase 2 regression tests passed!\n";
+  std::cout << "All Phase 3 regression tests passed!\n";
   return 0;
 }
