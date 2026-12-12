@@ -2,6 +2,7 @@
 
 #include "hashtable.hpp"
 #include "heap.hpp"
+#include "thread_pool.hpp"
 #include "zset.hpp"
 
 #include <cstdint>
@@ -79,7 +80,10 @@ class KeyValueStore {
   HNode* lookup_alive(const std::string& key, uint64_t now);
   void remove_entry(HNode* node);
 
+  static constexpr size_t kLargeContainerSize = 1000;
+
   std::mutex mu_;
+  ThreadPool cleanup_pool_{2};
   HMap db_;
   MinHeap ttl_heap_;
 };

@@ -77,7 +77,13 @@ void KeyValueStore::remove_entry(HNode* node) {
   lookup_key.key = entry->key;
   lookup_key.hcode = entry->hcode;
   if (HNode* popped = db_.pop(&lookup_key, entry_eq)) {
-    entry_destroy(popped);
+    auto* doomed = static_cast<Entry*>(popped);
+    if (doomed->zset && doomed->zset->size() > kLargeContainerSize) {
+      ZSet* zs = doomed->zset;
+      doomed->zset = nullptr;
+      cleanup_pool_.enqueue([zs]() { delete zs; });
+    }
+    entry_destroy(doomed);
   }
 }
 
@@ -110,7 +116,12 @@ void KeyValueStore::set(const std::string& key, std::string value,
   if (existing) {
     auto* entry = static_cast<Entry*>(existing);
     if (entry->type == EntryType::ZSet) {
-      delete entry->zset;
+      if (entry->zset && entry->zset->size() > kLargeContainerSize) {
+        ZSet* zs = entry->zset;
+        cleanup_pool_.enqueue([zs]() { delete zs; });
+      } else {
+        delete entry->zset;
+      }
       entry->zset = nullptr;
       entry->type = EntryType::Str;
     }

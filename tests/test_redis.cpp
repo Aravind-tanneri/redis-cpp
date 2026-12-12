@@ -3,9 +3,11 @@
 #include "../src/heap.hpp"
 #include "../src/resp.hpp"
 #include "../src/store.hpp"
+#include "../src/thread_pool.hpp"
 #include "../src/zset.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <cmath>
@@ -237,6 +239,31 @@ void test_avl_and_zset() {
   assert(handle_command({"ZADD", "strkey", "1", "m"}, store).rfind("-WRONGTYPE", 0) == 0);
 }
 
+void test_thread_pool_and_async_cleanup() {
+  std::atomic<int> counter{0};
+  {
+    ThreadPool pool(4);
+    for (int i = 0; i < 200; ++i) {
+      pool.enqueue([&counter]() { counter.fetch_add(1, std::memory_order_relaxed); });
+    }
+  }  // Destructor must drain all 200 tasks before joining
+  assert(counter.load() == 200);
+
+  // Trigger async cleanup of a >1000-element ZSet via DEL
+  {
+    KeyValueStore store;
+    std::vector<std::pair<double, std::string>> bulk;
+    bulk.reserve(1200);
+    for (int i = 0; i < 1200; ++i) {
+      bulk.emplace_back(static_cast<double>(i), "member_" + std::to_string(i));
+    }
+    auto add_res = store.zadd("big_zset", bulk);
+    assert(add_res.status == StoreStatus::Ok && add_res.added == 1200);
+    assert(handle_command({"DEL", "big_zset"}, store) == ":1\r\n");
+    assert(handle_command({"ZCARD", "big_zset"}, store) == ":0\r\n");
+  }
+}
+
 void test_concurrent_kv_access() {
   KeyValueStore store;
   constexpr int kThreads = 8;
@@ -272,7 +299,8 @@ int main() {
   test_hashtable_progressive_rehashing();
   test_min_heap_and_ttl();
   test_avl_and_zset();
+  test_thread_pool_and_async_cleanup();
   test_concurrent_kv_access();
-  std::cout << "All Phase 4 regression tests passed!\n";
+  std::cout << "All Phase 5 regression tests passed!\n";
   return 0;
 }
