@@ -15,21 +15,39 @@ A multi-threaded, RESP2-compatible Redis server written in C++23, combining the 
 
 ## Architecture
 
-```text
-Client (redis-cli / TCP)
-   │  RESP2 bytes (*2\r\n$4\r\nECHO\r\n$3\r\nhey\r\n)
-   ▼
-main.cpp (accept loop + std::thread per client + read_buffer)
-   │
-   ▼
-resp.cpp (parse_resp_array -> vector<string> args)
-   │
-   ▼
-store.cpp (handle_command + std::mutex)
-   ├──► hashtable.cpp (HMap progressive rehashing)
-   ├──► heap.cpp      (MinHeap TTL deadlines)
-   ├──► zset.cpp      (AVL tree + HMap dual index)
-   └──► thread_pool.cpp (async destruction of large ZSets)
+```mermaid
+flowchart TD
+    C["Client (redis-cli / TCP)"] -->|"RESP2 bytes"| M["main.cpp (accept loop + std::thread + read_buffer)"]
+    M -->|"raw frame"| R["resp.cpp (parse_resp_array)"]
+    R -->|"args vector"| S["store.cpp (handle_command + std::mutex)"]
+    S --> H["hashtable.cpp (HMap progressive rehashing)"]
+    S --> T["heap.cpp (MinHeap TTL deadlines)"]
+    S --> Z["zset.cpp (AVL tree + HMap dual index)"]
+    S -->|"async delete > 1000 items"| P["thread_pool.cpp (ThreadPool)"]
+```
+
+### Request & Async Cleanup Flow
+
+```mermaid
+sequenceDiagram
+    participant Client
+    participant Worker as "Client Thread (main.cpp)"
+    participant RESP as "RESP2 Parser (resp.cpp)"
+    participant Store as "KeyValueStore (store.cpp)"
+    participant Pool as "ThreadPool (thread_pool.cpp)"
+
+    Client->>Worker: "*4\r\n$3\r\nSET\r\n..."
+    Worker->>RESP: parse_resp_array(read_buffer)
+    RESP-->>Worker: ["SET", "k", "v", "PX", "5000"]
+    Worker->>Store: handle_command(args)
+    Store-->>Worker: "+OK\r\n"
+    Worker-->>Client: "+OK\r\n"
+
+    Client->>Worker: "DEL big_zset"
+    Worker->>Store: handle_command(["DEL", "big_zset"])
+    Store->>Pool: enqueue(delete zset)
+    Store-->>Worker: ":1\r\n"
+    Worker-->>Client: ":1\r\n"
 ```
 
 ## Supported Commands
@@ -84,3 +102,10 @@ g++ -std=c++23 -Wall -Wextra -Werror -pthread \
   -o test_redis
 ./test_redis
 ```
+
+## Future Extensions
+
+- **Non-Blocking Event Loop:** Replace the thread-per-client model in `main.cpp` with a single-threaded `poll()` / `epoll` (or Asio) event loop to scale to thousands of concurrent idle connections without per-thread stack overhead.
+- **Additional Redis Data Types:** Add Lists (`RPUSH`, `LPUSH`, `LRANGE`, `LPOP`, `BLPOP`), Hashes (`HSET`, `HGET`), and Streams (`XADD`, `XREAD`).
+- **Persistence (RDB & AOF):** Support loading/saving RDB snapshots and Append-Only File logging for crash recovery.
+- **Replication & Transactions:** Implement master–replica sync (`INFO`, `REPLCONF`, `PSYNC`) and atomic command batching (`MULTI`, `EXEC`, `DISCARD`).
