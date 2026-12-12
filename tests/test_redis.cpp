@@ -1,3 +1,4 @@
+#include "../src/hashtable.hpp"
 #include "../src/resp.hpp"
 #include "../src/store.hpp"
 
@@ -65,6 +66,60 @@ void test_basic_commands() {
   assert(handle_command({"GET", "k2"}, store) == "$-1\r\n");
 }
 
+void test_hashtable_progressive_rehashing() {
+  struct TestNode : HNode {
+    int key = 0;
+    int val = 0;
+  };
+  auto eq = [](const HNode* a, const HNode* b) -> bool {
+    return static_cast<const TestNode*>(a)->key == static_cast<const TestNode*>(b)->key;
+  };
+  auto destroy = [](HNode* n) { delete static_cast<TestNode*>(n); };
+
+  HMap map;
+  constexpr int kCount = 5000;
+  bool saw_rehashing = false;
+
+  for (int i = 0; i < kCount; ++i) {
+    auto* node = new TestNode();
+    node->key = i;
+    node->val = i * 10;
+    // Force periodic collisions on low bits while keeping distinct hcodes
+    node->hcode = (i % 2 == 0) ? static_cast<uint64_t>(i) : str_hash(std::to_string(i));
+    map.insert(node);
+    if (map.is_rehashing()) saw_rehashing = true;
+  }
+  assert(saw_rehashing);
+  assert(map.size() == kCount);
+
+  // Verify lookups & deletions even mid-rehash
+  for (int i = 0; i < kCount; i += 3) {
+    TestNode q;
+    q.key = i;
+    q.hcode = (i % 2 == 0) ? static_cast<uint64_t>(i) : str_hash(std::to_string(i));
+    HNode* found = map.pop(&q, eq);
+    assert(found != nullptr);
+    assert(static_cast<TestNode*>(found)->val == i * 10);
+    delete static_cast<TestNode*>(found);
+  }
+
+  for (int i = 0; i < kCount; ++i) {
+    TestNode q;
+    q.key = i;
+    q.hcode = (i % 2 == 0) ? static_cast<uint64_t>(i) : str_hash(std::to_string(i));
+    HNode* found = map.lookup(&q, eq);
+    if (i % 3 == 0) {
+      assert(found == nullptr);
+    } else {
+      assert(found != nullptr);
+      assert(static_cast<TestNode*>(found)->val == i * 10);
+    }
+  }
+
+  map.clear(destroy);
+  assert(map.size() == 0);
+}
+
 void test_concurrent_kv_access() {
   KeyValueStore store;
   constexpr int kThreads = 8;
@@ -97,7 +152,8 @@ void test_concurrent_kv_access() {
 int main() {
   test_resp_parsing_and_pipelining();
   test_basic_commands();
+  test_hashtable_progressive_rehashing();
   test_concurrent_kv_access();
-  std::cout << "All Phase 1 regression tests passed!\n";
+  std::cout << "All Phase 2 regression tests passed!\n";
   return 0;
 }
