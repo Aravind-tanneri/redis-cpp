@@ -59,6 +59,16 @@ sequenceDiagram
 | **Expiration (TTL)** | `EXPIRE <key> <seconds>`, `PEXPIRE <key> <ms>`, `TTL <key>`, `PTTL <key>`, `PERSIST <key>` |
 | **Sorted Sets** | `ZADD <key> <score> <member> ...`, `ZREM <key> <member> ...`, `ZSCORE <key> <member>`, `ZCARD <key>`, `ZRANK <key> <member>`, `ZRANGE <key> <start> <stop> [WITHSCORES]`, `ZQUERY <key> <score> <name> <offset> <limit>` |
 
+## RESP2 Protocol
+
+| Prefix | Type | Example | Meaning |
+| :--- | :--- | :--- | :--- |
+| **`+`** | Simple String | `+PONG\r\n` | Short status reply (`OK`, `PONG`) |
+| **`-`** | Error | `-ERR unknown command\r\n` | Error message |
+| **`:`** | Integer | `:1\r\n` | Count / rank / TTL |
+| **`$`** | Bulk String | `$3\r\nhey\r\n` (`$-1\r\n` = nil) | Exact-length string (safe for spaces/binary) |
+| **`*`** | Array | `*2\r\n$4\r\nECHO\r\n$3\r\nhey\r\n` | How clients send commands: `["ECHO", "hey"]` |
+
 ## Project Structure
 
 ```text
