@@ -84,25 +84,80 @@ sequenceDiagram
 │   ├── avl.hpp/.cpp       # Intrusive AVL tree with subtree counts
 │   ├── zset.hpp/.cpp      # Sorted Set (AVL + HMap)
 │   └── thread_pool.hpp/.cpp # Worker pool for async cleanup
+├── scripts/
+│   └── cli.py             # Interactive Python RESP2 client
 └── tests/
     └── test_redis.cpp     # Unit & regression test suite
 ```
 
 ## Running & Testing
 
-### Build & Run Server (Linux / CodeCrafters)
+### 1. Start the Server
 
+**Windows (MSYS2 / MinGW g++):**
+```powershell
+g++ -std=c++23 -Wall -Wextra -Werror -pthread `
+  src/main.cpp src/resp.cpp src/hashtable.cpp src/heap.cpp `
+  src/avl.cpp src/zset.cpp src/thread_pool.cpp src/store.cpp `
+  -lws2_32 -o redis_server.exe
+.\redis_server.exe
+```
+
+**Linux / CodeCrafters:**
 ```sh
 ./your_program.sh
 ```
 
-Or run the CodeCrafters test suite:
+### 2. Connect with `scripts/cli.py`
 
+Open a second terminal (and optionally a third to demo concurrent clients):
+```sh
+python scripts/cli.py
+```
+*(Optional custom host/port: `python scripts/cli.py 127.0.0.1 6379`. Type `quit` or `exit` to disconnect.)*
+
+### 3. Supported Command Examples
+
+```text
+# Connection
+PING
+PING "hello"
+ECHO "hello prompt wars"
+
+# Strings & Keys
+SET name alice
+GET name
+SET temp_key 123 EX 10
+SET fast_key 456 PX 5000
+DEL name temp_key
+
+# Expiration (TTL)
+SET session abc
+EXPIRE session 30
+TTL session
+PEXPIRE session 5000
+PTTL session
+PERSIST session
+
+# Sorted Sets (ZSet)
+ZADD board 10 alice 20 bob 15 charlie
+ZCARD board
+ZSCORE board charlie
+ZRANK board charlie
+ZRANGE board 0 -1
+ZRANGE board 0 -1 WITHSCORES
+ZQUERY board 10 alice 1 2
+ZREM board alice
+```
+
+### 4. Run Automated Tests
+
+**CodeCrafters remote tests:**
 ```sh
 codecrafters test
 ```
 
-### Run Local Unit & Regression Tests (C++23)
+**Local C++23 unit & regression tests:**
 
 ```sh
 g++ -std=c++23 -Wall -Wextra -Werror -pthread \
