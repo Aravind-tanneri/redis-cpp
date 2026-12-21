@@ -85,10 +85,24 @@ sequenceDiagram
 │   ├── zset.hpp/.cpp      # Sorted Set (AVL + HMap)
 │   └── thread_pool.hpp/.cpp # Worker pool for async cleanup
 ├── scripts/
-│   └── cli.py             # Interactive Python RESP2 client
+│   ├── cli.py             # Interactive Python RESP2 client
+│   └── bench_redis.py     # Throughput & latency benchmark suite
 └── tests/
-    └── test_redis.cpp     # Unit & regression test suite
+    └── test_redis.cpp     # Unit & regression test suite (8 suites)
 ```
+
+### How Each Module Helps `main.cpp`
+
+`src/main.cpp` handles only TCP socket I/O, per-client `std::thread`s, `read_buffer` framing, and `write_buffer` batching—delegating everything else to focused `.hpp`/`.cpp` modules:
+
+| Module | How It Supports `main.cpp` |
+| :--- | :--- |
+| **`resp.hpp/.cpp`** | Turns raw TCP byte chunks from `main.cpp` into parsed `args` via zero-copy `std::string_view` (`parse_resp_array`), and formats RESP2 replies (`+OK`, `$len`, `:int`, `*array`). |
+| **`store.hpp/.cpp`** | Provides `KeyValueStore` (protected by `std::mutex`) and `handle_command(args, store)` so `main.cpp` never touches storage or command logic directly. |
+| **`hashtable.hpp/.cpp`** | Powers `KeyValueStore::db_` with an intrusive `HMap` that migrates 128 nodes per operation, keeping `main.cpp` client threads free of resize latency spikes. |
+| **`heap.hpp/.cpp`** | Gives `store.cpp` an indexed `MinHeap` (`size_t* ref`) to expire keys (`PX`/`EX`/`TTL`) in $O(1)$ peek / $O(\log N)$ cancel without blocking `main.cpp` I/O loops. |
+| **`avl.hpp/.cpp` & `zset.hpp/.cpp`** | Backs `ZADD`/`ZRANK`/`ZRANGE`/`ZQUERY` in `store.cpp` with a dual-indexed `ZSet` (AVL tree + `HMap`) so sorted-set queries stay $O(\log N)$. |
+| **`thread_pool.hpp/.cpp`** | Offloads freeing large `ZSet`s (`> 1,000` items) to background workers so `DEL` in `main.cpp` returns immediately without holding the store mutex. |
 
 ## Running & Testing
 
@@ -218,6 +232,13 @@ Measured on Windows loopback (`127.0.0.1:6379`, compiled with `g++ -std=c++23 -O
 - **Additional Redis Data Types:** Add Lists (`RPUSH`, `LPUSH`, `LRANGE`, `LPOP`, `BLPOP`), Hashes (`HSET`, `HGET`), and Streams (`XADD`, `XREAD`).
 - **Persistence (RDB & AOF):** Support loading/saving RDB snapshots and Append-Only File logging for crash recovery.
 - **Replication & Transactions:** Implement master–replica sync (`INFO`, `REPLCONF`, `PSYNC`) and atomic command batching (`MULTI`, `EXEC`, `DISCARD`).
+
+## References
+
+- [**codecrafters-io/build-your-own-x**](https://github.com/codecrafters-io/build-your-own-x) — The most-starred repository on GitHub, curating the *Build Your Own Redis* guides.
+- [**Build Your Own Redis with C/C++**](https://build-your-own.org/redis/) — Systems blueprint for the incremental-rehashing `HMap`, indexed `MinHeap` TTLs, `AVL`/`ZSet`, and `ThreadPool`.
+- [**CodeCrafters — Build Your Own Redis**](https://codecrafters.io/challenges/redis) — RESP2 protocol stages and automated test runner.
+- [**Redis RESP2 Protocol Specification**](https://redis.io/docs/latest/develop/reference/protocol-spec/) — Wire protocol framing reference.
 
 ## License
 
