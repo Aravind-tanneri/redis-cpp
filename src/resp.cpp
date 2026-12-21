@@ -6,7 +6,7 @@
 
 namespace {
 
-bool parse_non_negative_int(const std::string& input, size_t start, size_t end, int& out) {
+bool parse_non_negative_int(std::string_view input, size_t start, size_t end, int& out) {
   if (start >= end) return false;
   auto [ptr, ec] = std::from_chars(input.data() + start, input.data() + end, out);
   return ec == std::errc{} && ptr == input.data() + end && out >= 0;
@@ -48,7 +48,7 @@ std::string encode_array(const std::vector<std::string>& items) {
   return out;
 }
 
-ParseStatus parse_resp_array(const std::string& input,
+ParseStatus parse_resp_array(std::string_view input,
                              std::vector<std::string>& args,
                              size_t& consumed) {
   args.clear();
@@ -58,7 +58,7 @@ ParseStatus parse_resp_array(const std::string& input,
 
   size_t pos = 1;
   size_t line_end = input.find("\r\n", pos);
-  if (line_end == std::string::npos) return ParseStatus::Incomplete;
+  if (line_end == std::string_view::npos) return ParseStatus::Incomplete;
 
   int count = 0;
   if (!parse_non_negative_int(input, pos, line_end, count)) {
@@ -73,7 +73,7 @@ ParseStatus parse_resp_array(const std::string& input,
     pos += 1;
 
     line_end = input.find("\r\n", pos);
-    if (line_end == std::string::npos) return ParseStatus::Incomplete;
+    if (line_end == std::string_view::npos) return ParseStatus::Incomplete;
 
     int len = 0;
     if (!parse_non_negative_int(input, pos, line_end, len)) {
@@ -89,7 +89,7 @@ ParseStatus parse_resp_array(const std::string& input,
       return ParseStatus::Error;
     }
 
-    args.push_back(input.substr(pos, static_cast<size_t>(len)));
+    args.emplace_back(input.substr(pos, static_cast<size_t>(len)));
     pos += static_cast<size_t>(len) + 2;
   }
 

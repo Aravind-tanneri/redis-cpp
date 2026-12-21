@@ -47,8 +47,9 @@ bool send_all(SocketFd fd, const std::string& data) {
 }
 
 void handle_client(SocketFd client_fd, KeyValueStore& store) {
-  char buffer[4096];
+  char buffer[65536];
   std::string read_buffer;
+  std::string write_buffer;
 
   while (true) {
 #ifdef _WIN32
@@ -61,24 +62,36 @@ void handle_client(SocketFd client_fd, KeyValueStore& store) {
     read_buffer.append(buffer, static_cast<size_t>(bytes_received));
 
     std::vector<std::string> args;
+    size_t read_offset = 0;
     size_t consumed = 0;
     bool should_close = false;
 
-    while (!read_buffer.empty()) {
-      ParseStatus status = parse_resp_array(read_buffer, args, consumed);
+    while (read_offset < read_buffer.size()) {
+      std::string_view view(read_buffer.data() + read_offset,
+                            read_buffer.size() - read_offset);
+      ParseStatus status = parse_resp_array(view, args, consumed);
       if (status == ParseStatus::Incomplete) break;
       if (status == ParseStatus::Error) {
-        send_all(client_fd, encode_error("ERR invalid RESP request"));
+        write_buffer += encode_error("ERR invalid RESP request");
         should_close = true;
         break;
       }
 
-      read_buffer.erase(0, consumed);
-      std::string response = handle_command(args, store);
-      if (!send_all(client_fd, response)) {
+      read_offset += consumed;
+      write_buffer += handle_command(args, store);
+    }
+
+    if (!write_buffer.empty()) {
+      if (!send_all(client_fd, write_buffer)) {
         should_close = true;
-        break;
       }
+      write_buffer.clear();
+    }
+
+    if (read_offset == read_buffer.size()) {
+      read_buffer.clear();
+    } else if (read_offset > 0) {
+      read_buffer.erase(0, read_offset);
     }
 
     if (should_close) break;

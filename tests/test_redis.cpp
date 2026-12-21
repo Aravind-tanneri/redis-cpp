@@ -264,6 +264,56 @@ void test_thread_pool_and_async_cleanup() {
   }
 }
 
+void test_all_stage_edge_cases() {
+  KeyValueStore store;
+
+  // Stage #RG2 / #WY1 / #QQ0: PING & ECHO edge cases
+  assert(handle_command({"PING"}, store) == "+PONG\r\n");
+  assert(handle_command({"pInG", "abc"}, store) == "$3\r\nabc\r\n");
+  assert(handle_command({"eChO", "PromptWars"}, store) == "$10\r\nPromptWars\r\n");
+  assert(handle_command({"ECHO", ""}, store) == "$0\r\n\r\n");
+  assert(handle_command({"UNKNOWN"}, store).rfind("-ERR", 0) == 0);
+
+  // Stage #LA7 + DEL + WRONGTYPE
+  assert(handle_command({"SET", "a", "1"}, store) == "+OK\r\n");
+  assert(handle_command({"GET", "a"}, store) == "$1\r\n1\r\n");
+  assert(handle_command({"ZCARD", "a"}, store).rfind("-WRONGTYPE", 0) == 0);
+  assert(handle_command({"ZSCORE", "a", "m"}, store).rfind("-WRONGTYPE", 0) == 0);
+  assert(handle_command({"ZRANK", "a", "m"}, store).rfind("-WRONGTYPE", 0) == 0);
+  assert(handle_command({"ZRANGE", "a", "0", "-1"}, store).rfind("-WRONGTYPE", 0) == 0);
+  assert(handle_command({"ZREM", "a", "m"}, store).rfind("-WRONGTYPE", 0) == 0);
+  assert(handle_command({"DEL", "a"}, store) == ":1\r\n");
+  assert(handle_command({"GET", "a"}, store) == "$-1\r\n");
+
+  // Chunked / partial RESP2 stream simulation
+  std::string stream = "*3\r\n$3\r\nSET\r\n$3\r\nkey\r\n$5\r\nvalue\r\n*2\r\n$3\r\nGET\r\n$3\r\nkey\r\n";
+  std::string buf;
+  std::vector<std::string> replies;
+  for (size_t i = 0; i < stream.size(); i += 7) {
+    buf.append(stream.substr(i, 7));
+    std::vector<std::string> args;
+    size_t consumed = 0;
+    while (!buf.empty()) {
+      ParseStatus st = parse_resp_array(buf, args, consumed);
+      if (st == ParseStatus::Incomplete) break;
+      assert(st == ParseStatus::Ok);
+      buf.erase(0, consumed);
+      replies.push_back(handle_command(args, store));
+    }
+  }
+  assert(buf.empty());
+  assert(replies.size() == 2);
+  assert(replies[0] == "+OK\r\n");
+  assert(replies[1] == "$5\r\nvalue\r\n");
+
+  // ZRANGE WITHSCORES & negative indices
+  assert(handle_command({"ZADD", "scores", "10", "alice", "20", "bob", "15", "charlie"}, store) == ":3\r\n");
+  assert(handle_command({"ZRANGE", "scores", "-2", "-1", "WITHSCORES"}, store) ==
+         "*4\r\n$7\r\ncharlie\r\n$2\r\n15\r\n$3\r\nbob\r\n$2\r\n20\r\n");
+  assert(handle_command({"ZSCORE", "scores", "missing"}, store) == "$-1\r\n");
+  assert(handle_command({"ZRANK", "scores", "missing"}, store) == "$-1\r\n");
+}
+
 void test_concurrent_kv_access() {
   KeyValueStore store;
   constexpr int kThreads = 8;
@@ -300,7 +350,8 @@ int main() {
   test_min_heap_and_ttl();
   test_avl_and_zset();
   test_thread_pool_and_async_cleanup();
+  test_all_stage_edge_cases();
   test_concurrent_kv_access();
-  std::cout << "All Phase 5 regression tests passed!\n";
+  std::cout << "All 8 regression suites passed!\n";
   return 0;
 }
