@@ -69,6 +69,10 @@ sequenceDiagram
 | **`$`** | Bulk String | `$3\r\nhey\r\n` (`$-1\r\n` = nil) | Exact-length string (safe for spaces/binary) |
 | **`*`** | Array | `*2\r\n$4\r\nECHO\r\n$3\r\nhey\r\n` | How clients send commands: `["ECHO", "hey"]` |
 
+**Protocol Limits (`src/resp.hpp`):**
+- Max array elements (`kMaxRespArrayLen`): **`1,048,576`** (`1M` args) — rejected before `args.reserve(...)` to prevent OOM/DoS.
+- Max bulk string length (`kMaxRespBulkLen`): **`512 MiB`** (matches Redis's `proto-max-bulk-len`) — rejected immediately on header parse.
+
 ## Project Structure
 
 ```text

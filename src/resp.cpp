@@ -61,7 +61,8 @@ ParseStatus parse_resp_array(std::string_view input,
   if (line_end == std::string_view::npos) return ParseStatus::Incomplete;
 
   int count = 0;
-  if (!parse_non_negative_int(input, pos, line_end, count)) {
+  if (!parse_non_negative_int(input, pos, line_end, count) ||
+      static_cast<size_t>(count) > kMaxRespArrayLen) {
     return ParseStatus::Error;
   }
   pos = line_end + 2;
@@ -76,7 +77,8 @@ ParseStatus parse_resp_array(std::string_view input,
     if (line_end == std::string_view::npos) return ParseStatus::Incomplete;
 
     int len = 0;
-    if (!parse_non_negative_int(input, pos, line_end, len)) {
+    if (!parse_non_negative_int(input, pos, line_end, len) ||
+        static_cast<size_t>(len) > kMaxRespBulkLen) {
       return ParseStatus::Error;
     }
     pos = line_end + 2;

@@ -7,6 +7,10 @@
 
 enum class ParseStatus { Ok, Incomplete, Error };
 
+// Safety caps to prevent OOM/DoS from oversized RESP2 frames.
+constexpr size_t kMaxRespArrayLen = 1024 * 1024;           // 1,048,576 elements
+constexpr size_t kMaxRespBulkLen = 512ULL * 1024 * 1024;   // 512 MiB (matches Redis)
+
 std::string to_upper(std::string s);
 
 std::string encode_simple_string(const std::string& value);

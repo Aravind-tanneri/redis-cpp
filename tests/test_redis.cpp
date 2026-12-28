@@ -51,6 +51,22 @@ void test_resp_parsing_and_pipelining() {
   assert(parse_resp_array("*abc\r\n", args, consumed) == ParseStatus::Error);
   assert(parse_resp_array("*-1\r\n", args, consumed) == ParseStatus::Error);
   assert(parse_resp_array("*1\r\n$3\r\nPING\r\n", args, consumed) == ParseStatus::Error);
+
+  // Oversized array count & bulk string length caps (OOM/DoS regression)
+  std::string too_many_args = "*" + std::to_string(kMaxRespArrayLen + 1) + "\r\n";
+  assert(parse_resp_array(too_many_args, args, consumed) == ParseStatus::Error);
+  assert(args.empty() && consumed == 0);
+
+  std::string too_large_bulk =
+      "*1\r\n$" + std::to_string(kMaxRespBulkLen + 1) + "\r\n";
+  assert(parse_resp_array(too_large_bulk, args, consumed) == ParseStatus::Error);
+  assert(args.empty() && consumed == 0);
+
+  // Exact bulk length cap is accepted by header validation (waits for bytes)
+  std::string at_bulk_cap =
+      "*1\r\n$" + std::to_string(kMaxRespBulkLen) + "\r\n";
+  assert(parse_resp_array(at_bulk_cap, args, consumed) == ParseStatus::Incomplete);
+  assert(args.empty() && consumed == 0);
 }
 
 void test_basic_commands() {
