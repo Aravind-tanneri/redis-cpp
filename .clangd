@@ -1,0 +1,6 @@
+CompileFlags:
+  Add:
+    - -std=c++23
+    - -Isrc
+    - --target=x86_64-w64-windows-gnu
+    - -D_WIN32
