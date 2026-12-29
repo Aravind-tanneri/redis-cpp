@@ -2,11 +2,14 @@
 #include "store.hpp"
 
 #include <cerrno>
+#include <cstddef>
 #include <cstring>
 #include <iostream>
 #include <string>
 #include <thread>
 #include <vector>
+#include <algorithm>
+#include <limits>
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -30,8 +33,10 @@ namespace {
 bool send_all(SocketFd fd, const std::string& data) {
   size_t sent = 0;
   while (sent < data.size()) {
+    size_t remaining =data.size()-sent;
 #ifdef _WIN32
-    int chunk = static_cast<int>(data.size() - sent);
+    
+    int chunk = static_cast<int>(std::min<size_t>(remaining,std::numeric_limits<int>::max()));
     int n = send(fd, data.data() + sent, chunk, 0);
     if (n == SOCKET_ERROR) return false;
 #else
